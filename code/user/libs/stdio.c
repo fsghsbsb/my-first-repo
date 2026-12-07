@@ -2,14 +2,39 @@
 #include <stdio.h>
 #include <syscall.h>
 
-/* *
- * cputch - writes a single character @c to stdout, and it will
- * increace the value of counter pointed by @cnt.
- * */
+struct cprintf_buffer {
+    char data[256];
+    size_t len;
+    int count;
+    int error;
+};
+
 static void
-cputch(int c, int *cnt) {
-    sys_putc(c);
-    (*cnt) ++;
+flush_cprintf_buffer(struct cprintf_buffer *buffer) {
+    if (buffer->len == 0 || buffer->error != 0) {
+        return;
+    }
+    int ret = sys_write(buffer->data, buffer->len);
+    if (ret < 0) {
+        buffer->error = ret;
+    }
+    else if ((size_t)ret != buffer->len) {
+        buffer->error = -1;
+    }
+    buffer->len = 0;
+}
+
+static void
+cputch(int c, void *data) {
+    struct cprintf_buffer *buffer = data;
+    if (buffer->error != 0) {
+        return;
+    }
+    buffer->data[buffer->len++] = (char)c;
+    buffer->count++;
+    if (buffer->len == sizeof(buffer->data)) {
+        flush_cprintf_buffer(buffer);
+    }
 }
 
 /* *
@@ -23,9 +48,10 @@ cputch(int c, int *cnt) {
  * */
 int
 vcprintf(const char *fmt, va_list ap) {
-    int cnt = 0;
-    vprintfmt((void*)cputch, &cnt, fmt, ap);
-    return cnt;
+    struct cprintf_buffer buffer = {0};
+    vprintfmt(cputch, &buffer, fmt, ap);
+    flush_cprintf_buffer(&buffer);
+    return buffer.error ? buffer.error : buffer.count;
 }
 
 /* *
@@ -51,12 +77,6 @@ cprintf(const char *fmt, ...) {
  * */
 int
 cputs(const char *str) {
-    int cnt = 0;
-    char c;
-    while ((c = *str ++) != '\0') {
-        cputch(c, &cnt);
-    }
-    cputch('\n', &cnt);
-    return cnt;
+    return cprintf("%s\n", str);
 }
 

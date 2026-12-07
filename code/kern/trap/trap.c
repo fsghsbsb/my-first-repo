@@ -2,6 +2,7 @@
 #include <clock.h>
 #include <console.h>
 #include <defs.h>
+#include <error.h>
 #include <kdebug.h>
 #include <memlayout.h>
 #include <mmu.h>
@@ -153,8 +154,8 @@ void exception_handler(struct trapframe *tf)
     switch (tf->cause)
     {
     case CAUSE_USER_ECALL:
-        syscall();
         tf->epc += 4;
+        syscall();
         break;
     case CAUSE_ILLEGAL_INSTRUCTION:
         cprintf("Exception type: Illegal instruction\n");
@@ -168,6 +169,12 @@ void exception_handler(struct trapframe *tf)
         break;
     default:
         print_trapframe(tf);
+        if ((tf->status & SSTATUS_SPP) == 0)
+        {
+            do_exit(-E_KILLED);
+        }
+        panic("unhandled kernel exception: cause %lu, epc 0x%016lx\n",
+              tf->cause, tf->epc);
         break;
     }
 }
@@ -192,5 +199,15 @@ void trap(struct trapframe *tf)
     {
         // exceptions
         exception_handler(tf);
+    }
+
+    if (current != NULL && (current->flags & PF_EXITING))
+    {
+        do_exit(-E_KILLED);
+    }
+
+    if (current != NULL && current->need_resched)
+    {
+        schedule();
     }
 }

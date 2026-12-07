@@ -4,8 +4,10 @@
 #include <trap.h>
 #include <stdio.h>
 #include <pmm.h>
+#include <vmm.h>
 #include <assert.h>
 #include <error.h>
+#include <sync.h>
 
 static int sys_exit(uint64_t arg[]);
 static int sys_fork(uint64_t arg[]);
@@ -16,6 +18,7 @@ static int sys_kill(uint64_t arg[]);
 static int sys_getpid(uint64_t arg[]);
 static int sys_putc(uint64_t arg[]);
 static int sys_pgdir(uint64_t arg[]);
+static int sys_write(uint64_t arg[]);
 
 static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_exit]              sys_exit,
@@ -27,6 +30,7 @@ static int (*syscalls[])(uint64_t arg[]) = {
     [SYS_getpid]            sys_getpid,
     [SYS_putc]              sys_putc,
     [SYS_pgdir]             sys_pgdir,
+    [SYS_write]             sys_write,
 };
 
 #define NUM_SYSCALLS        ((sizeof(syscalls)) / (sizeof(syscalls[0])))
@@ -90,6 +94,41 @@ sys_pgdir(uint64_t arg[])
 {
     cprintf("page dir: %p\n", (void *)current->pgdir);
     return 0;
+}
+
+static int
+sys_write(uint64_t arg[])
+{
+    uintptr_t addr = (uintptr_t)arg[0];
+    size_t len = (size_t)arg[1];
+    const size_t total = len;
+    char buffer[256];
+
+    if (len > 0x7fffffffU || len > (uintptr_t)-1 - addr)
+    {
+        return -E_INVAL;
+    }
+
+    while (len != 0)
+    {
+        size_t count = len < sizeof(buffer) ? len : sizeof(buffer);
+        if (!copy_from_user(current->mm, buffer, (const void *)addr, count, 0))
+        {
+            return -E_INVAL;
+        }
+
+        bool intr_flag;
+        local_intr_save(intr_flag);
+        for (size_t i = 0; i < count; i++)
+        {
+            cputchar(buffer[i]);
+        }
+        local_intr_restore(intr_flag);
+
+        addr += count;
+        len -= count;
+    }
+    return (int)total;
 }
 
 void

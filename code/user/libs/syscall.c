@@ -71,3 +71,7 @@ sys_pgdir(void) {
     return syscall(SYS_pgdir);
 }
 
+int sys_write(const void *buffer, size_t length) {
+    return syscall(SYS_write, (uint64_t)(uintptr_t)buffer, (uint64_t)length);
+}
+

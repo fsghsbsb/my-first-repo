@@ -77,7 +77,7 @@ proc_init
 5. 将 `sepc` 加 4，跳过 `ecall` 指令。
 6. `RESTORE_ALL` 恢复现场；返回 U 态时将 `sscratch` 设置为进程内核栈顶，返回 S 态时清零，然后执行 `sret`。
 
-支持的系统调用包括 `exit`、`fork`、`wait`、`exec`、`yield`、`kill`、`getpid`、`putc` 和 `pgdir`。
+支持的系统调用包括 `exit`、`fork`、`wait`、`exec`、`yield`、`kill`、`getpid`、`putc`、`pgdir` 和 `write`。用户态格式化输出通过 `write` 分块提交，内核先验证并复制用户缓冲区，再在关闭本地中断的短临界区内输出每一块，避免多进程逐字符输出交错。
 
 ### 3.3 异常分发
 
@@ -255,9 +255,9 @@ all user-mode processes have quit.
 init check memory pass.
 ```
 
-本轮确认 `hello` 能通过系统调用输出、正常退出并由父进程回收，空闲页及内核分配器的内存检查通过。`make grade GDB=gdb-multiarch` 会运行完整评分套件；运行前需确保没有其他 QEMU 调试进程占用 1234 端口。评分脚本及 `make qemu`、`make debug` 已改为通过 `-kernel` 启动镜像，避免 OpenSBI 的 `Next Address` 为 0。评分脚本现在在 `init check memory pass.` 出现后停止空闲 QEMU，同时保留 90 秒 CPU 时间上限作为异常退出保护。`divzero` 测试用 RISC-V `divw` 指令显式检查硬件除零结果，避免 C 语言除零未定义行为被编译器优化。本轮修复后已单独验证 `divzero` 输出 `value is -1.`，但尚未重新跑完整评分套件；仓库中此前保留的其他测试截图仍位于 `images/`。
+本轮确认 `hello` 能通过系统调用输出、正常退出并由父进程回收，空闲页及内核分配器的内存检查通过。`make grade GDB=gdb-multiarch` 运行完整评分套件；运行前需确保没有其他 QEMU 调试进程占用 1234 端口。评分脚本及 `make qemu`、`make debug` 通过 `-kernel` 启动镜像，避免 OpenSBI 的 `Next Address` 为 0。评分脚本在 `init check memory pass.` 出现后停止空闲 QEMU，同时保留 90 秒 CPU 时间上限作为异常退出保护。`divzero` 测试用 RISC-V `divw` 指令显式检查硬件除零结果，避免 C 语言除零未定义行为被编译器优化。
 
-本节只报告本轮实际执行的构建、GDB 和 QEMU 结果，不据此声称所有评分项均通过。
+最终执行 `make grade GDB=gdb-multiarch`，13 项评分测试全部通过，结果为 `Total Score: 130/130`。其中 `badsegment`、`divzero`、`softint`、`faultread`、`faultreadkernel`、`hello`、`testbss`、`pgdir`、`yield`、`badarg`、`exit`、`spin` 和 `forktest` 均通过；测试用例报告的运行时间约为 2 秒。构建过程中仍有 `user/testbss.c` 对数组边界外地址写入的预期警告，该代码用于测试越界访问。
 
 ## 九、知识点总结
 

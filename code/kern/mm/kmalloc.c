@@ -89,7 +89,7 @@ static void *__slob_get_free_pages(gfp_t gfp, int order)
 
 static inline void __slob_free_pages(unsigned long kva, int order)
 {
-	free_pages(kva2page(kva), 1 << order);
+	free_pages(kva2page((void *)kva), 1 << order);
 }
 
 static void slob_free(void *b, int size);
@@ -158,6 +158,7 @@ static void *slob_alloc(size_t size, gfp_t gfp, int align)
 static void slob_free(void *block, int size)
 {
 	slob_t *cur, *b = (slob_t *)block;
+	slob_t *free_block;
 	unsigned long flags;
 
 	if (!block)
@@ -172,7 +173,9 @@ static void slob_free(void *block, int size)
 		if (cur >= cur->next && (b > cur || b < cur->next))
 			break;
 
-	if (b + b->units == cur->next)
+	/* Keep free blocks within one backing page so fully free pages can be reclaimed. */
+	if (b + b->units == cur->next &&
+	    ((uintptr_t)b >> PGSHIFT) == ((uintptr_t)cur->next >> PGSHIFT))
 	{
 		b->units += cur->next->units;
 		b->next = cur->next->next;
@@ -180,15 +183,39 @@ static void slob_free(void *block, int size)
 	else
 		b->next = cur->next;
 
-	if (cur + cur->units == b)
+	if (cur + cur->units == b &&
+	    ((uintptr_t)cur >> PGSHIFT) == ((uintptr_t)b >> PGSHIFT))
 	{
 		cur->units += b->units;
 		cur->next = b->next;
+		free_block = cur;
 	}
 	else
+	{
 		cur->next = b;
+		free_block = b;
+	}
 
 	slobfree = cur;
+
+	if (size != PAGE_SIZE && ((uintptr_t)free_block & (PAGE_SIZE - 1)) == 0 &&
+	    free_block->units == SLOB_UNITS(PAGE_SIZE))
+	{
+		slob_t *prev = &arena;
+		for (cur = prev->next; cur != &arena; prev = cur, cur = cur->next)
+		{
+			if (cur == free_block)
+			{
+				prev->next = cur->next;
+				if (slobfree == cur)
+				{
+					slobfree = prev;
+				}
+				__slob_free_pages((unsigned long)cur, 0);
+				break;
+			}
+		}
+	}
 
 	spin_unlock_irqrestore(&slob_lock, flags);
 }
