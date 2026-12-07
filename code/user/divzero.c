@@ -1,11 +1,13 @@
 #include <stdio.h>
 #include <ulib.h>
 
-int zero;
+volatile int zero;
 
 int
 main(void) {
-    cprintf("value is %d.\n", 1 / zero);
+    int value;
+    asm volatile("divw %0, %1, %2" : "=r"(value) : "r"(1), "r"(zero));
+    cprintf("value is %d.\n", value);
     panic("FAIL: T.T\n");
 }
 

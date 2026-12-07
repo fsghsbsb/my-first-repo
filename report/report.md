@@ -255,7 +255,7 @@ all user-mode processes have quit.
 init check memory pass.
 ```
 
-本轮确认 `hello` 能通过系统调用输出、正常退出并由父进程回收，空闲页及内核分配器的内存检查通过。`make grade GDB=gdb-multiarch` 会运行完整评分套件；运行前需确保没有其他 QEMU 调试进程占用 1234 端口。评分脚本及 `make qemu`、`make debug` 已改为通过 `-kernel` 启动镜像，避免 OpenSBI 的 `Next Address` 为 0。本轮修复后验证了 `hello` 启动，但尚未重新跑完整评分套件；仓库中此前保留的其他测试截图仍位于 `images/`。
+本轮确认 `hello` 能通过系统调用输出、正常退出并由父进程回收，空闲页及内核分配器的内存检查通过。`make grade GDB=gdb-multiarch` 会运行完整评分套件；运行前需确保没有其他 QEMU 调试进程占用 1234 端口。评分脚本及 `make qemu`、`make debug` 已改为通过 `-kernel` 启动镜像，避免 OpenSBI 的 `Next Address` 为 0。评分脚本现在在 `init check memory pass.` 出现后停止空闲 QEMU，同时保留 90 秒 CPU 时间上限作为异常退出保护。`divzero` 测试用 RISC-V `divw` 指令显式检查硬件除零结果，避免 C 语言除零未定义行为被编译器优化。本轮修复后已单独验证 `divzero` 输出 `value is -1.`，但尚未重新跑完整评分套件；仓库中此前保留的其他测试截图仍位于 `images/`。
 
 本节只报告本轮实际执行的构建、GDB 和 QEMU 结果，不据此声称所有评分项均通过。
 

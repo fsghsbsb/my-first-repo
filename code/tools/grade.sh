@@ -124,6 +124,7 @@ fail() {
 
 run_qemu() {
     qemuextra=
+    watchdog=
     if [ "$brkfun" ]; then
         qemuextra="-S $qemugdb"
     fi
@@ -132,6 +133,7 @@ run_qemu() {
         timeout=$default_timeout;
     fi
 
+    $rm "$qemu_out"
     t0=$(get_time)
     (
         ulimit -t $timeout
@@ -153,9 +155,21 @@ run_qemu() {
             echo "continue"
         ) > $gdb_in
 
+        (
+            while kill -0 "$pid" 2>/dev/null; do
+                if $grep -F "init check memory pass." "$qemu_out" >/dev/null 2>&1; then
+                    kill "$pid" >/dev/null 2>&1
+                    break
+                fi
+                sleep 1
+            done
+        ) &
+        watchdog=$!
+
         $gdb -batch -nx -x $gdb_in > /dev/null 2>&1
 
         kill $pid > /dev/null 2>&1
+        wait $watchdog 2>/dev/null
     fi
 }
 
