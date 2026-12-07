@@ -68,6 +68,14 @@ _save_context:
     .macro RESTORE_ALL
     LOAD s1, 32*REGBYTES(sp)
     LOAD s2, 33*REGBYTES(sp)
+    andi t0, s1, 0x100
+    bnez t0, 1f
+    addi t0, sp, 36*REGBYTES
+    csrw sscratch, t0
+    j 2f
+1:
+    csrw sscratch, x0
+2:
     csrw sstatus, s1
     csrw sepc, s2
 

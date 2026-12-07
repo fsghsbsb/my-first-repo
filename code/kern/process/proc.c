@@ -300,6 +300,28 @@ put_pgdir(struct mm_struct *mm)
 }
 
 static void
+free_user_page_tables(struct mm_struct *mm)
+{
+    for (size_t i = PDX1(USERBASE); i <= PDX1(USERTOP - 1); i++)
+    {
+        if ((mm->pgdir[i] & PTE_V) == 0)
+        {
+            continue;
+        }
+        struct Page *directory = pde2page(mm->pgdir[i]);
+        pde_t *tables = page2kva(directory);
+        for (size_t j = 0; j < NPDEENTRY; j++)
+        {
+            if (tables[j] & PTE_V)
+            {
+                free_page(pde2page(tables[j]));
+            }
+        }
+        free_page(directory);
+    }
+}
+
+static void
 copy_thread(struct proc_struct *proc, uintptr_t esp, struct trapframe *tf)
 {
     proc->tf = (struct trapframe *)(proc->kstack + KSTACKSIZE
@@ -380,23 +402,7 @@ release_exec_mm(struct mm_struct *mm)
     }
 
     // A directory can cover several VMAs or be left empty by a failed allocation.
-    for (size_t i = PDX1(USERBASE); i <= PDX1(USERTOP - 1); i++)
-    {
-        if ((mm->pgdir[i] & PTE_V) == 0)
-        {
-            continue;
-        }
-        struct Page *directory = pde2page(mm->pgdir[i]);
-        pde_t *tables = page2kva(directory);
-        for (size_t j = 0; j < NPDEENTRY; j++)
-        {
-            if (tables[j] & PTE_V)
-            {
-                free_page(pde2page(tables[j]));
-            }
-        }
-        free_page(directory);
-    }
+    free_user_page_tables(mm);
     put_pgdir(mm);
     mm_destroy(mm);
 }
@@ -832,6 +838,7 @@ do_exit(int error_code)
         if (mm_count_dec(mm) == 0)
         {
             exit_mmap(mm);
+            free_user_page_tables(mm);
             put_pgdir(mm);
             mm_destroy(mm);
         }

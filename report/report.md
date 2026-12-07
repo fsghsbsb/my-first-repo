@@ -75,7 +75,7 @@ proc_init
 3. 查找并调用 `syscalls[]` 中的处理函数。
 4. 将返回值写回 `trapframe->gpr.a0`。
 5. 将 `sepc` 加 4，跳过 `ecall` 指令。
-6. `RESTORE_ALL` 恢复现场并执行 `sret`。
+6. `RESTORE_ALL` 恢复现场；返回 U 态时将 `sscratch` 设置为进程内核栈顶，返回 S 态时清零，然后执行 `sret`。
 
 支持的系统调用包括 `exit`、`fork`、`wait`、`exec`、`yield`、`kill`、`getpid`、`putc` 和 `pgdir`。
 
@@ -191,74 +191,73 @@ alloc_proc
 
 ## 七、分支任务：双重 GDB 调试（C）
 
-本节给出 `ecall` 与 `sret` 的调试步骤和观察要点。当前提交中没有保存本机双重 GDB 会话记录或对应截图，因此这些步骤不代表已经完成实测；应由负责成员在可运行 QEMU/GDB 的环境中执行并补充实际观察结果。
-
-### 7.1 跟踪 ecall：用户态进入内核态
-
-建议断点：
-
-```gdb
-b __alltraps
-b trap
-b exception_handler
-b syscall
-```
-
-执行到断点后观察：
-
-- `ecall` 前 `a0` 中的系统调用号。
-- `sepc` 是否指向 `ecall` 地址。
-- `sstatus.SPP` 是否表示来自 U 态。
-- trapframe 是否完整保存寄存器和栈指针。
-- 内核是否切换到进程内核栈。
-
-### 7.2 跟踪 sret：内核态返回用户态
-
-建议断点：
-
-```gdb
-b __trapret
-b forkrets
-si
-info registers sp sepc sstatus
-```
-
-重点观察：
-
-1. `RESTORE_ALL` 是否恢复了 `sepc` 与 `sstatus`。
-2. `sp` 是否恢复为用户栈或进程内核栈。
-3. 系统调用返回值是否写入了 `a0`。
-4. 执行 `sret` 后是否回到 `ecall` 的下一条指令或首次加载的用户程序入口。
-
-## 八、测试与验证
-
-### 8.1 编译验证
-
-在 WSL 中使用：
+已在 WSL 中使用 QEMU 8.2.2 和 `gdb-multiarch` 15.1 实测。为确保 GDB 加载的 ELF 与 QEMU 启动的原始镜像一致，先构建 `hello`，再显式生成 `bin/ucore.img`：
 
 ```bash
 export GCCPREFIX=riscv64-linux-gnu-
-make clean
-make -j4
+make build-hello
+riscv64-linux-gnu-objcopy bin/kernel --strip-all -O binary bin/ucore.img
+qemu-system-riscv64 -machine virt -display none -bios default \
+  -kernel bin/ucore.img -serial file:/tmp/lab5-gdb-final.log \
+  -monitor none -S -gdb tcp::1234
 ```
 
-最终整合代码已完成完整链接并生成 `bin/ucore.img`。
+另开终端运行 `gdb-multiarch -q bin/kernel`，连接 QEMU 并依次在 `kern_init`、`exception_handler`、`syscall`、`__trapret` 设置断点：
 
-### 8.2 用户程序与评分
+```gdb
+target remote :1234
+b kern_init
+b exception_handler
+b syscall
+b __trapret
+continue
+```
 
-仓库中保留的测试截图包括：
+在每个断点处用 `continue` 前进到下一个断点；在 `exception_handler` 处检查 `tf->cause`、`tf->epc`、`tf->gpr.a0`、`tf->gpr.a1`，在 `__trapret` 处检查现场并单步执行 `sret`。关键观测值如下：
 
-- `hello`
-- `testbss`
-- `exit`
-- 独立 probe 测试
-- `make grade`
-- `make build`
-- `make qemu`
+### 7.1 跟踪 ecall：用户态进入内核态
 
-截图位于本报告的 `images/` 目录。
+- `exception_handler` 命中 `scause = 0x8`，表示来自 U 态的 `ecall`。
+- trapframe 中 `sepc = 0x8000a0`、`a0 = 0x1e`（`SYS_putc`）、`a1 = 0x48`（字符 `H`）。
+- trapframe 地址与 `current->tf` 均为 `0xffffffffc049dee0`，确认异常现场位于进程内核栈且系统调用读取的是当前现场。
+- 系统调用分发结束后，返回现场中的 `a0` 为 `0`，`sepc` 前进到 `0x8000a4`。
 
-当前实际验证环境中 `make grade` 能完成源码注入和编译，但 WSL 环境没有有效的 QEMU 输出，因此不能声称所有评分项均通过。报告只记录实际运行结果，不伪造通过状态。
+### 7.2 跟踪 sret：内核态返回用户态
+
+- `__trapret` 的 `sret` 位于 `0xffffffffc0200e56`。
+- 返回现场的 `sstatus = 0x8000000200046020`，其中 `SPP` 位为 0，表示 `sret` 将返回 U 态；`sepc = 0x8000a4`。
+- 在 `sret` 前对 `0x8000a4` 设置临时断点，单步执行 `sret` 后 GDB 停在 `pc = 0x8000a4`，确认回到触发 `ecall` 后的用户态下一条指令。
+
+实测定位到三项集成问题并已修复：启动代码在启用 Sv39 前访问高虚拟地址且缺少过渡恒等映射；异常返回没有为 U 态恢复 `sscratch`，导致 trapframe 落在用户栈、`current->tf` 与实际现场不一致；进程退出时用户页表中间层未释放。修复后 GDB 观测到 `current->tf` 与现场地址一致，`do_exit()` 也会在解除映射后释放页表页。
+
+## 八、测试与验证
+
+### 8.1 编译及 QEMU 验证
+
+在 WSL 中执行 `make build-hello` 并生成 `bin/ucore.img`。内核启动时以下检查均通过：
+
+```text
+check_alloc_page() succeeded!
+check_pgdir() succeeded!
+check_boot_pgdir() succeeded!
+check_vma_struct() succeeded!
+check_vmm() succeeded.
+```
+
+用户程序和退出回收的串口输出：
+
+```text
+kernel_execve: pid = 2, name = "hello".
+Hello world!!.
+I am process 2.
+hello pass.
+all user-mode processes have quit.
+init check memory pass.
+```
+
+本轮确认 `hello` 能通过系统调用输出、正常退出并由父进程回收，空闲页及内核分配器的内存检查通过。`make grade` 未在本轮重新运行；仓库中此前保留的其他测试截图仍位于 `images/`。
+
+本节只报告本轮实际执行的构建、GDB 和 QEMU 结果，不据此声称所有评分项均通过。
 
 ## 九、知识点总结
 
